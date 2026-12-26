@@ -1,0 +1,38 @@
+name: Package expansion releases
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Package and verify each game version
+        shell: bash
+        run: |
+          mkdir "$RUNNER_TEMP/packages"
+          for profile in UltraSun_v1.0 UltraSun_v1.2 UltraMoon_v1.0 UltraMoon_v1.2; do
+            archive="$RUNNER_TEMP/packages/$profile.zip"
+            (
+              cd "$profile"
+              test -s exefs/code.bin
+              test -s romfs/Battle.cro
+              test -s "Normal Outlines/code.bin"
+              zip -qr "$archive" exefs romfs "Normal Outlines/code.bin" -x 'romfs/a/0/9/4'
+            )
+            unzip -tq "$archive"
+          done
+
+      - name: Attach ZIPs to the published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$RELEASE_TAG" "$RUNNER_TEMP"/packages/*.zip --clobber
