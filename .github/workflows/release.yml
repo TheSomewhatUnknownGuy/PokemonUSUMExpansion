@@ -1,8 +1,12 @@
 name: Package expansion releases
 
 on:
-  release:
-    types: [published]
+  push:
+    branches: [main]
+
+concurrency:
+  group: expansion-latest
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -31,8 +35,32 @@ jobs:
             unzip -tq "$archive"
           done
 
-      - name: Attach ZIPs to the published release
+      - name: Publish the latest build
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$RELEASE_TAG" "$RUNNER_TEMP"/packages/*.zip --clobber
+        shell: bash
+        run: |
+          set -euo pipefail
+          title=$(git log -1 --format=%s)
+          notes="$RUNNER_TEMP/fixes.md"
+          git log -1 --format=%b > "$notes"
+          if ! grep -q '[^[:space:]]' "$notes"; then
+            printf '%s\n' "$title" > "$notes"
+          fi
+
+          # A delayed run or a rerun must not replace a newer build.
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [[ "$head" != "$GITHUB_SHA" ]]; then
+            echo "main has advanced. Skipping this release."
+            exit 0
+          fi
+
+          if gh release view latest >/dev/null 2>&1; then
+            gh release upload latest "$RUNNER_TEMP"/packages/*.zip --clobber
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/latest" \
+              -f sha="$GITHUB_SHA" -F force=true --silent
+            gh release edit latest --title="$title" --notes-file "$notes" --latest
+          else
+            gh release create latest "$RUNNER_TEMP"/packages/*.zip \
+              --target "$GITHUB_SHA" --title="$title" --notes-file "$notes" --latest
+          fi
